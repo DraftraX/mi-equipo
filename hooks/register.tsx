@@ -1,9 +1,10 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, Register } from 'claude-code'
 
-import type { Boss, Mood, Worker } from '../types'
+import type { Boss, Empresa, Mood, Worker } from '../types'
 import { THINKING, activityOf, duration } from './activity'
 import type { Activity } from './activity'
+import { FICHA, LOCAL, PUERTO, SITIO, cabe, empresaCon, resumen, tipoDeLogo } from './oficina'
 import { COLORS, momentOf, stage, thumb } from './sprites'
 
 const PANE = 'mi-equipo'
@@ -149,7 +150,54 @@ const tick = async ($: EngineInterface) => {
   if (isLive || at - (await read($, now)) >= CLOCK_MS) await update($, now, () => at)
 }
 
+/** Manda a la oficina el estado de esta sesión; dice si el puente respondió. */
+const envia = async ($: EngineInterface, id: string, empresa?: Empresa): Promise<boolean> => {
+  const sesion = resumen(id, await read($, boss), await read($, team))
+
+  try {
+    const { ok } = await $.http.fetch(`${LOCAL}/estado`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-oficina': '1' },
+      body: JSON.stringify({ sesion, ...(empresa ? { empresa } : {}) }),
+      timeoutMs: 2000,
+    })
+
+    return ok
+  } catch {
+    return false
+  }
+}
+
+const guardada = async ($: EngineInterface): Promise<Empresa> => ((await $.store.get('empresa')) ?? {}) as Empresa
+
+/** Arranca el puente local. Si otra sesión ya lo tiene abierto, el nuevo se cierra solo. */
+const arranca = ($: EngineInterface) => {
+  void (async () => {
+    try {
+      const puente = $.process.spawn({ argv: ['node', `${$.plugin.root}/oficina/servidor.mjs`, String(PUERTO)] })
+      for await (const { text } of puente) $.ui.log(text, { to: 'debug' })
+    } catch {
+      $.ui.log('La oficina necesita Node.js para abrirse.', { to: 'debug' })
+    }
+  })()
+}
+
+const abre = async ($: EngineInterface, id: string): Promise<boolean> => {
+  const empresa = await guardada($)
+  if (await envia($, id, empresa)) return true
+  arranca($)
+  for (let i = 0; i < 12; i++) {
+    await $.clock.sleep(350)
+    if (await envia($, id, empresa)) return true
+  }
+
+  return false
+}
+
 export const register: Register = on => {
+  const sesion = `s${Math.random().toString(36).slice(2, 10)}`
+  let conOficina = false
+  let vueltas = 0
   // Herramientas en curso de cada hilo: con varias a la vez, el personaje
   // vuelve a pensar solo cuando termina la última.
   const running = new Map<string, number>()
@@ -165,7 +213,19 @@ export const register: Register = on => {
     await update($, now, () => at)
     await update($, team, list => reconcile(list, agents, at))
     timer?.cancel()
-    timer = $.clock.every(TICK_MS, () => void tick($))
+    await $.command.register({ name: 'oficina', description: 'Abre tu oficina en 3D con Claude y sus subagentes' })
+    await $.tool.register(FICHA)
+    conOficina = (await $.store.get('conOficina')) === true
+    if (conOficina) void abre($, sesion)
+    timer = $.clock.every(TICK_MS, () => {
+      void (async () => {
+        await tick($)
+        if (!conOficina) return
+        vueltas = (await envia($, sesion)) ? 0 : vueltas + 1
+        // Se cayó el puente (se cerró la sesión que lo tenía): lo abre esta.
+        if (vueltas === 2 || vueltas % 15 === 14) await abre($, sesion)
+      })()
+    })
     void $.ui.open({ id: PANE, title: TITLE })
 
     return next(e)
@@ -175,6 +235,49 @@ export const register: Register = on => {
     await $.ui.open({ id: PANE, title: TITLE })
 
     return { text: 'Panel de tu equipo abierto.' }
+  })
+
+  on('command.run', { command: 'oficina' }, async $ => {
+    conOficina = await abre($, sesion)
+    await $.store.set('conOficina', conOficina)
+
+    return {
+      text: conOficina
+        ? `Tu oficina está abierta en ${LOCAL} y también en ${SITIO} (botón "Conectar").`
+        : 'No se pudo abrir la oficina. Revisa que Node.js esté instalado.',
+    }
+  })
+
+  on('tool.run', { tool: 'mcp__mi-equipo__crear_oficina' as never }, async ($, e: object) => {
+    const pide = { ...e } as Readonly<Record<string, unknown>>
+    let empresa = empresaCon(await guardada($), pide)
+    const ruta = pide['logo']
+
+    if (typeof ruta === 'string' && ruta !== '') {
+      const tipo = tipoDeLogo(ruta)
+      if (tipo === undefined) return { deny: 'El logo debe ser un archivo PNG, JPG, WebP o SVG.' }
+      try {
+        const { base64 } = await $.fs.read(ruta, { as: 'bytes' })
+        if (!cabe(base64)) return { deny: 'El logo pesa más de 1 MB.' }
+        empresa = { ...empresa, logo: `data:${tipo};base64,${base64}` }
+      } catch {
+        return { deny: `No se pudo leer el logo en ${ruta}.` }
+      }
+    }
+    await $.store.set('empresa', empresa)
+    conOficina = await abre($, sesion)
+    await $.store.set('conOficina', conOficina)
+    if (!conOficina) return { deny: 'La oficina quedó guardada, pero no se pudo abrir: hace falta Node.js.' }
+
+    return {
+      result: {
+        nombre: empresa.nombre ?? null,
+        departamentos: empresa.departamentos ?? null,
+        abrir: LOCAL,
+        web: SITIO,
+        nota: 'Pasa el enlace local al usuario. Los subagentes que lances aparecerán en su departamento.',
+      },
+    }
   })
 
   on('session.state', async ($, e, next) => {

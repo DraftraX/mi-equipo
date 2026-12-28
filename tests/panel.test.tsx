@@ -37,6 +37,8 @@ type On = Parameters<Parameters<typeof mock.clock>[0] extends infer O ? (on: O) 
 const engine = (on: On, listed: () => AgentInfo[] = () => []) => {
   const clock = mock.clock(on, { now: START })
   on('command.register', () => ({ value: { command: 'equipo' } }))
+  on('tool.register', () => ({ value: { tool: 'mcp__mi-equipo__crear_oficina' } }))
+  on('store.get', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('agent.list', () => ({ value: listed() }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))

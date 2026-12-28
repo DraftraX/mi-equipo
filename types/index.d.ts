@@ -27,6 +27,14 @@ export type Boss = {
   lastMs: number | null
 }
 
+/** La empresa del usuario, tal como la dibuja la oficina en 3D. */
+export type Empresa = {
+  nombre?: string
+  color?: string
+  logo?: string
+  departamentos?: string[]
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'mi-equipo': {

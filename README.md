@@ -1,6 +1,8 @@
 # mi-equipo
 
-Mod para Claude Code: un panel en pixel art que muestra en vivo a Claude y a sus subagentes trabajando.
+Mod para Claude Code con dos vistas en vivo de Claude y sus subagentes: un panel en pixel art y **una oficina en 3D** con los departamentos de tu empresa.
+
+![La oficina en 3D con sus áreas y el equipo trabajando](docs/oficina.png)
 
 ![Ejemplo del panel: Claude espera con un café mientras tres subagentes trabajan](docs/panel.png)
 
@@ -15,6 +17,18 @@ Mod para Claude Code: un panel en pixel art que muestra en vivo a Claude y a sus
 - **Estados de cada subagente**: trabajando, terminó su parte, tuvo un error o lo detuvieron.
 - **Detalles de la escena**: una ventana que cambia con la hora del día, un reloj de pared y, en diciembre y los primeros días de enero, un árbol de Navidad en lugar de la planta. Las animaciones se desactivan si el sistema tiene activada la reducción de movimiento.
 - **Botón "Quitar los terminados"**: limpia de la lista los subagentes que ya acabaron. La lista guarda como mucho 40 entradas; al pasar de ese límite se quitan los terminados más antiguos, nunca los que siguen trabajando.
+
+## La oficina en 3D
+
+Pídesela a Claude con tus palabras:
+
+> Crea la oficina de mi empresa Nube Verde con marketing, desarrollo, seguridad y SEO. El logo está en ./logo.png
+
+Claude usa la herramienta `crear_oficina` y te da el enlace `http://127.0.0.1:4820`. Cada subagente entra a su departamento según su tipo y su tarea; si esa área no existe, se abre. Cuando nadie trabaja, el equipo camina, toma café, conversa o juega ping-pong.
+
+- `/oficina` la vuelve a abrir. Después se abre sola en tus siguientes sesiones.
+- También puedes verla en [oficina.archity.pe](https://oficina.archity.pe) con el botón **Conectar**.
+- Necesita [Node.js](https://nodejs.org). El puente (`oficina/servidor.mjs`) escucha solo en `127.0.0.1` y recibe el título, el tipo y la actividad de cada agente (por ejemplo, "Edita web.ts"), nunca tus mensajes ni el contenido de los archivos.
 
 ## Instalación
 
@@ -64,9 +78,10 @@ claude plugin test .       # ejecuta los tests de tests/
 
 ```
 .claude-plugin/   manifiesto del plugin y marketplace
-hooks/            hooks (register.tsx), lógica de actividad y dibujos SVG
+hooks/            hooks (register.tsx), lógica de actividad, oficina y dibujos SVG
+oficina/          puente local y la web de la oficina ya compilada
 types/            tipos del estado compartido del mod
-tests/            tests del panel
+tests/            tests del panel y de la oficina
 ```
 
 ## Licencia
@@ -78,6 +93,8 @@ MIT. Ver [LICENSE](LICENSE). Autor: DraftraX.
 ## English
 
 **mi-equipo** is a Claude Code mod that shows a pixel-art panel ("Mi equipo") with Claude at its desk and the subagents it launches, each with a thumbnail, its task, its type, elapsed time and step count, updated live. It only reads session activity and never changes tool results or errors.
+
+**3D office:** ask Claude to create your company's office (name, departments, logo) or run `/oficina`. It opens at `http://127.0.0.1:4820`, needs Node.js, and only listens on your machine.
 
 **Install** (any of these, same marketplace `DraftraX/mi-equipo`):
 
