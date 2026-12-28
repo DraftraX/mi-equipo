@@ -1,0 +1,11 @@
+{
+  "name": "mi-equipo",
+  "version": "0.1.0",
+  "description": "Panel pixel art que muestra en vivo a Claude y a sus subagentes",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "DraftraX"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/DraftraX/mi-equipo"
+}

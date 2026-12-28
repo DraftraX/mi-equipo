@@ -1,0 +1,331 @@
+import { atom, read, update } from 'claude-code'
+import type { AgentInfo, EngineInterface, Register } from 'claude-code'
+
+import type { Boss, Mood, Worker } from '../types'
+import { THINKING, activityOf, duration } from './activity'
+import type { Activity } from './activity'
+import { COLORS, momentOf, stage, thumb } from './sprites'
+
+const PANE = 'mi-equipo'
+const TITLE = 'Mi equipo'
+const TICK_MS = 2000
+const CLOCK_MS = 5 * 60 * 1000
+const MAX_KEPT = 40
+const MAX_SHOWN = 15
+
+const RESTING: Boss = {
+  isBusy: false,
+  isAsking: false,
+  mood: 'sleep',
+  label: '',
+  startedAt: 0,
+  lastMs: null,
+}
+
+const team = atom({ plugin: 'mi-equipo', key: 'team' } as const, [], { shape: 'team-2' })
+const boss = atom({ plugin: 'mi-equipo', key: 'boss' } as const, RESTING, { shape: 'boss-1' })
+const now = atom({ plugin: 'mi-equipo', key: 'now' } as const, 0)
+
+const isWorking = (worker: Worker) => worker.outcome === 'working'
+
+const ENDINGS = {
+  done: { mood: 'sleep', label: 'Terminó su parte' },
+  failed: { mood: 'fail', label: 'Tuvo un error' },
+  stopped: { mood: 'sleep', label: 'Lo detuvieron' },
+} as const
+
+const finish = (worker: Worker, outcome: keyof typeof ENDINGS, at: number): Worker => ({
+  ...worker,
+  ...ENDINGS[outcome],
+  outcome,
+  endedAt: at,
+})
+
+/** Quita los terminados más antiguos; a quien trabaja no lo quita nunca. */
+const trim = (list: Worker[]): Worker[] => {
+  let excess = list.length - MAX_KEPT
+
+  return excess <= 0 ? list : list.filter(one => isWorking(one) || excess-- <= 0)
+}
+
+const hire = (list: Worker[], fresh: Pick<Worker, 'id' | 'title' | 'type' | 'startedAt'>): Worker[] =>
+  list.some(one => one.id === fresh.id)
+    ? list
+    : trim([
+        ...list,
+        {
+          ...fresh,
+          ...THINKING,
+          outcome: 'working' as const,
+          steps: 0,
+          color: ((list[list.length - 1]?.color ?? -1) + 1) % COLORS.length,
+          endedAt: null,
+          isListed: false,
+        },
+      ])
+
+/** Pone la lista al día con lo que el motor dice de cada agente. */
+const reconcile = (list: Worker[], agents: readonly AgentInfo[], at: number): Worker[] => {
+  const known = agents
+    .filter(agent => agent.status === 'running' || agent.status === 'waiting')
+    .reduce(
+      (all, agent) =>
+        hire(all, {
+          id: agent.id,
+          title: agent.description,
+          type: agent.type,
+          startedAt: agent.startTime,
+        }),
+      list,
+    )
+
+  return known.map(worker => {
+    const status = agents.find(agent => agent.id === worker.id)?.status
+
+    if (!isWorking(worker)) return worker
+    if (status === undefined) return worker.isListed ? finish(worker, 'done', at) : worker
+    if (status === 'completed' || status === 'idle') return finish(worker, 'done', at)
+    if (status === 'failed') return finish(worker, 'failed', at)
+    if (status === 'killed') return finish(worker, 'stopped', at)
+
+    return worker.isListed ? worker : { ...worker, isListed: true }
+  })
+}
+
+const bossScene = (chief: Boss, working: number): { mood: Mood; label: string } => {
+  if (chief.isAsking) return { mood: 'ask', label: 'Necesita tu respuesta para seguir' }
+  if (working > 0 && (!chief.isBusy || chief.mood === 'coffee')) {
+    return {
+      mood: 'coffee',
+      label:
+        working === 1
+          ? 'Espera a su agente, que sigue trabajando'
+          : `Espera a sus ${working} agentes, que siguen trabajando`,
+    }
+  }
+  if (chief.isBusy) return { mood: chief.mood, label: chief.label }
+
+  return { mood: 'sleep', label: 'Descansa hasta tu próximo mensaje' }
+}
+
+const headcount = (list: readonly Worker[]) => {
+  const working = list.filter(isWorking).length
+  const ended = list.length - working
+
+  return `${working} trabajando · ${ended} ${ended === 1 ? 'terminó' : 'terminaron'}`
+}
+
+const inOrder = (list: readonly Worker[]) => [
+  ...list.filter(isWorking),
+  ...list.filter(one => !isWorking(one)).sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0)),
+]
+
+const act = async ($: EngineInterface, agentId: string | undefined, does: Activity, steps: number) => {
+  if (agentId === undefined) {
+    await update($, boss, chief => ({ ...chief, ...does }))
+
+    return
+  }
+  await update($, team, list =>
+    list.map(one =>
+      one.id === agentId && isWorking(one) ? { ...one, ...does, steps: one.steps + steps } : one,
+    ),
+  )
+}
+
+const tick = async ($: EngineInterface) => {
+  const at = await $.clock.now()
+  const list = await read($, team)
+  const chief = await read($, boss)
+  const isLive = chief.isBusy || list.some(isWorking)
+
+  if (isLive) {
+    const agents = await $.agent.list()
+    const next = reconcile(list, agents, at)
+    const isChanged = next.length !== list.length || next.some((one, i) => one !== list[i])
+
+    if (isChanged) await update($, team, current => reconcile(current, agents, at))
+  }
+  if (isLive || at - (await read($, now)) >= CLOCK_MS) await update($, now, () => at)
+}
+
+export const register: Register = on => {
+  // Herramientas en curso de cada hilo: con varias a la vez, el personaje
+  // vuelve a pensar solo cuando termina la última.
+  const running = new Map<string, number>()
+  let timer: { cancel: () => void } | undefined
+
+  on('session.start', async ($, e, next) => {
+    await $.command.register({
+      name: 'equipo',
+      description: 'Abre el panel pixel art con Claude y sus subagentes',
+    })
+    const at = await $.clock.now()
+    const agents = await $.agent.list()
+    await update($, now, () => at)
+    await update($, team, list => reconcile(list, agents, at))
+    timer?.cancel()
+    timer = $.clock.every(TICK_MS, () => void tick($))
+    void $.ui.open({ id: PANE, title: TITLE })
+
+    return next(e)
+  })
+
+  on('command.run', { command: 'equipo' }, async $ => {
+    await $.ui.open({ id: PANE, title: TITLE })
+
+    return { text: 'Panel de tu equipo abierto.' }
+  })
+
+  on('session.state', async ($, e, next) => {
+    const isAsking = e.status === 'waiting'
+    await update($, boss, chief => (chief.isAsking === isAsking ? chief : { ...chief, isAsking }))
+
+    return next(e)
+  })
+
+  on('turn.start', async ($, e, next) => {
+    const at = await $.clock.now()
+    const { agentId } = e
+    await update($, now, () => at)
+
+    if (agentId === undefined) {
+      running.delete('')
+      await update($, boss, chief => ({ ...chief, ...THINKING, isBusy: true, startedAt: at }))
+    } else {
+      // Un agente que ya había terminado y recibe otro mensaje vuelve al trabajo.
+      running.delete(agentId)
+      await update($, team, list =>
+        list.map(one =>
+          one.id === agentId && !isWorking(one)
+            ? { ...one, ...THINKING, outcome: 'working' as const, startedAt: at, endedAt: null }
+            : one,
+        ),
+      )
+    }
+
+    return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const at = await $.clock.now()
+    const { agentId } = e
+    await update($, now, () => at)
+
+    if (agentId === undefined) {
+      await update($, boss, chief => ({ ...chief, isBusy: false, isAsking: false, lastMs: e.durationMs }))
+    } else {
+      const outcome = e.reason === 'answer' ? 'done' : e.reason === 'aborted' ? 'stopped' : 'failed'
+      await update($, team, list =>
+        list.map(one => (one.id === agentId && isWorking(one) ? finish(one, outcome, at) : one)),
+      )
+    }
+
+    return next(e)
+  })
+
+  on('agent.spawn', async ($, e, next) => {
+    const spawned = await next(e)
+    const id = spawned.agentId
+
+    if (id !== undefined) {
+      const at = await $.clock.now()
+      await update($, team, list =>
+        hire(list, { id, title: e.description || e.subagentType, type: e.subagentType, startedAt: at }),
+      )
+    }
+
+    return spawned
+  })
+
+  on('tool.call', async ($, e, next) => {
+    const loop = e.agentId ?? ''
+    running.set(loop, (running.get(loop) ?? 0) + 1)
+
+    try {
+      await act($, e.agentId, activityOf(String(e.tool), { ...e }), 1)
+
+      return await next(e)
+    } finally {
+      const left = Math.max(0, (running.get(loop) ?? 1) - 1)
+      running.set(loop, left)
+      if (left === 0) await act($, e.agentId, THINKING, 0)
+    }
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const ui = $.ui.resolve(e)
+    const { Box, Button, Text } = ui
+    const Svg = 'Svg' in ui ? ui.Svg : null
+    const at = await read($, now)
+    const chief = await read($, boss)
+    const list = await read($, team)
+    const working = list.filter(isWorking).length
+    const scene = bossScene(chief, working)
+    const shown = inOrder(list).slice(0, MAX_SHOWN)
+    const bossTime = chief.isBusy
+      ? `lleva ${duration(at - chief.startedAt)}`
+      : chief.lastMs === null
+        ? ''
+        : `tardó ${duration(chief.lastMs)}`
+
+    return (
+      <Box flexDirection="column" gap="md">
+        {Svg && <Svg source={stage(scene.mood, momentOf(at))} alt={`Claude: ${scene.label}`} isInteractive />}
+        <Box flexDirection="column">
+          <Box justifyContent="space-between" gap="sm">
+            <Text weight="semibold">Claude</Text>
+            <Text size="caption" dimColor tabular>
+              {bossTime}
+            </Text>
+          </Box>
+          <Text>{scene.label}</Text>
+        </Box>
+        <Box justifyContent="space-between" gap="sm">
+          <Text weight="semibold">Su equipo</Text>
+          <Text size="caption" dimColor tabular>
+            {headcount(list)}
+          </Text>
+        </Box>
+        {list.length === 0 && (
+          <Text dimColor>Todavía no hay subagentes. Aparecerán aquí cuando Claude reparta trabajo.</Text>
+        )}
+        {shown.map(one => (
+          <Box key={`agente-${one.id}`} gap="md" alignItems="center">
+            {Svg && (
+              <Box flexShrink={0}>
+                <Svg
+                  source={thumb(one.mood, COLORS[one.color] ?? COLORS[0])}
+                  alt={one.label}
+                  width={100}
+                  height={60}
+                  isInteractive
+                />
+              </Box>
+            )}
+            <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+              <Text weight="semibold" wrap="truncate-end">
+                {one.title}
+              </Text>
+              <Text wrap="truncate-end">{one.label}</Text>
+              <Text size="caption" dimColor tabular wrap="truncate-end">
+                {one.type} · {isWorking(one) ? 'lleva' : 'tardó'} {duration((one.endedAt ?? at) - one.startedAt)} ·{' '}
+                {one.steps} {one.steps === 1 ? 'paso' : 'pasos'}
+              </Text>
+            </Box>
+          </Box>
+        ))}
+        {list.length > shown.length && <Text dimColor>Y {list.length - shown.length} más</Text>}
+        {list.length > working && (
+          <Box>
+            <Button
+              key="limpiar"
+              label="Quitar los terminados"
+              onPress={() => update($, team, all => all.filter(isWorking))}
+            />
+          </Box>
+        )}
+      </Box>
+    )
+  })
+}
