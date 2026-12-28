@@ -1,6 +1,6 @@
 {
   "name": "mi-equipo",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Panel pixel art y oficina en 3D para ver trabajar a Claude y a sus subagentes",
   "types": "./types/index.d.ts",
   "author": {

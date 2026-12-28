@@ -43,8 +43,10 @@ test('crear la oficina la guarda y la manda al puente', async ($, on) => {
     return { value: { status: 204, ok: true, headers: {}, text: '' } }
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  await $.tool.call({ tool: 'mcp__mi-equipo__crear_oficina', nombre: 'Nube Verde', departamentos: ['Marketing', 'SEO'] })
+  const dicho = await $.tool.call({ tool: 'mcp__mi-equipo__crear_oficina', nombre: 'Nube Verde', departamentos: ['Marketing', 'SEO'] })
 
+  expect(typeof dicho.result).toBe('string')
+  expect(String(dicho.result)).toContain('http://127.0.0.1:4820')
   expect(caja.get('empresa')).toEqual({ nombre: 'Nube Verde', departamentos: ['Marketing', 'SEO'] })
   expect(caja.get('conOficina')).toBe(true)
   expect(envios.length > 0 && envios.every(one => one.url === 'http://127.0.0.1:4820/estado')).toBe(true)

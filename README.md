@@ -1,8 +1,10 @@
+<p align="center"><img src="oficina/web/logo.svg" alt="Logo de Oficina Viva" width="80"></p>
+
 # mi-equipo
 
 Mod para Claude Code con dos vistas en vivo de Claude y sus subagentes: un panel en pixel art y **una oficina en 3D** con los departamentos de tu empresa.
 
-![La oficina en 3D con sus áreas y el equipo trabajando](docs/oficina.png)
+![La oficina en 3D con sus áreas y el equipo trabajando](docs/oficina.jpg)
 
 ![Ejemplo del panel: Claude espera con un café mientras tres subagentes trabajan](docs/panel.png)
 
@@ -26,8 +28,11 @@ Pídesela a Claude con tus palabras:
 
 Claude usa la herramienta `crear_oficina` y te da el enlace `http://127.0.0.1:4820`. Cada subagente entra a su departamento según su tipo y su tarea; si esa área no existe, se abre. Cuando nadie trabaja, el equipo camina, toma café, conversa o juega ping-pong.
 
+- A la derecha ves quién trabaja ahora, en qué y hace cuánto, y el registro de lo terminado.
+- El trabajo lo sigues pidiendo en Claude Code. Si escribes un pedido en la oficina, se copia para que lo pegues ahí.
 - `/oficina` la vuelve a abrir. Después se abre sola en tus siguientes sesiones.
 - También puedes verla en [oficina.archity.pe](https://oficina.archity.pe) con el botón **Conectar**.
+- Su código está en [DraftraX/oficina-viva](https://github.com/DraftraX/oficina-viva).
 - Necesita [Node.js](https://nodejs.org). El puente (`oficina/servidor.mjs`) escucha solo en `127.0.0.1` y recibe el título, el tipo y la actividad de cada agente (por ejemplo, "Edita web.ts"), nunca tus mensajes ni el contenido de los archivos.
 
 ## Instalación

@@ -269,14 +269,14 @@ export const register: Register = on => {
     await $.store.set('conOficina', conOficina)
     if (!conOficina) return { deny: 'La oficina quedó guardada, pero no se pudo abrir: hace falta Node.js.' }
 
+    // Una herramienta de complemento responde con texto; un objeto no pasa la validación del motor.
     return {
-      result: {
-        nombre: empresa.nombre ?? null,
-        departamentos: empresa.departamentos ?? null,
-        abrir: LOCAL,
-        web: SITIO,
-        nota: 'Pasa el enlace local al usuario. Los subagentes que lances aparecerán en su departamento.',
-      },
+      result: [
+        `La oficina de ${empresa.nombre ?? 'la empresa'} está abierta en ${LOCAL}`,
+        `Departamentos: ${empresa.departamentos?.join(', ') ?? 'los de siempre'}.`,
+        `También se ve en ${SITIO} con el botón Conectar.`,
+        'Pasa el enlace local al usuario. Los subagentes que lances aparecerán en su departamento.',
+      ].join('\n') as never,
     }
   })
 
