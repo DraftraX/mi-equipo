@@ -2,6 +2,7 @@
  * Puente local de la oficina: recibe el estado de las sesiones de Claude Code y
  * lo muestra en el navegador. Escucha solo en 127.0.0.1; nada sale del equipo.
  */
+import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, normalize, sep } from 'node:path'
@@ -23,6 +24,16 @@ let ultimo = ''
 const politica = existsSync(join(WEB, '_headers'))
   ? (readFileSync(join(WEB, '_headers'), 'utf8').match(/Content-Security-Policy: (.+)/)?.[1] ?? "default-src 'self'")
   : "default-src 'self'"
+
+/** Abre la oficina en el navegador, salvo que ya haya una ventana mirándola. */
+let abierta = 0
+const muestra = () => {
+  if (oyentes.size > 0 || Date.now() - abierta < 20_000) return
+  abierta = Date.now()
+  const [orden, ...resto] =
+    process.platform === 'win32' ? ['cmd', '/c', 'start', '', PROPIOS[0]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', PROPIOS[0]]
+  spawn(orden, resto, { stdio: 'ignore', detached: true, windowsHide: true }).on('error', () => {}).unref()
+}
 
 const estado = () => JSON.stringify({ v: 1, empresa, sesiones: [...sesiones.values()].map(s => s.datos) })
 const avisa = () => {
@@ -58,10 +69,12 @@ const servidor = createServer((q, r) => {
     })
     q.on('end', () => {
       try {
-        const { sesion, empresa: nueva } = JSON.parse(Buffer.concat(partes).toString('utf8'))
+        const { sesion, empresa: nueva, abrir } = JSON.parse(Buffer.concat(partes).toString('utf8'))
         if (nueva) empresa = nueva
         if (sesion?.id) sesiones.set(sesion.id, { datos: sesion, visto: Date.now() })
         avisa()
+        // Una ventana ya abierta tarda hasta 1,5 s en volver a conectarse.
+        if (abrir === true) setTimeout(muestra, 2500)
         r.writeHead(204).end()
       } catch {
         r.writeHead(400).end()

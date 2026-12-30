@@ -30,7 +30,8 @@ Claude usa la herramienta `crear_oficina` y te da el enlace `http://127.0.0.1:48
 
 - A la derecha ves quién trabaja ahora, en qué y hace cuánto, y el registro de lo terminado.
 - El trabajo lo sigues pidiendo en Claude Code. Si escribes un pedido en la oficina, se copia para que lo pegues ahí.
-- `/oficina` la vuelve a abrir. Después se abre sola en tus siguientes sesiones.
+- Se abre sola con el primer mensaje de cada sesión: dentro de la app de escritorio, en su pestaña de navegador; en la terminal, en tu navegador, si no tienes ya una ventana con ella. `/oficina` la vuelve a abrir y `/oficina apagar` hace que deje de abrirse sola.
+- Las skills que usa Claude también aparecen, cada una en el departamento que le toca.
 - También puedes verla en [oficina.archity.pe](https://oficina.archity.pe) con el botón **Conectar**.
 - Su código está en [DraftraX/oficina-viva](https://github.com/DraftraX/oficina-viva).
 - Necesita [Node.js](https://nodejs.org). El puente (`oficina/servidor.mjs`) escucha solo en `127.0.0.1` y recibe el título, el tipo y la actividad de cada agente (por ejemplo, "Edita web.ts"), nunca tus mensajes ni el contenido de los archivos.
@@ -55,7 +56,7 @@ claude plugin install mi-equipo --marketplace DraftraX/mi-equipo
 
 ## Cómo abrirlo
 
-El panel se abre solo al iniciar una sesión. Si lo has cerrado, escribe en Claude Code:
+En la app de escritorio, tu primer mensaje abre la oficina en 3D en la pestaña de navegador, al lado de la conversación. En la terminal, el panel se abre solo al iniciar la sesión. Para ver el panel pixel art en cualquier momento, escribe en Claude Code:
 
 ```
 /equipo

@@ -4,7 +4,7 @@ import type { AgentInfo, EngineInterface, Register } from 'claude-code'
 import type { Boss, Empresa, Mood, Worker } from '../types'
 import { THINKING, activityOf, duration } from './activity'
 import type { Activity } from './activity'
-import { FICHA, LOCAL, PUERTO, SITIO, cabe, empresaCon, resumen, tipoDeLogo } from './oficina'
+import { FICHA, LOCAL, PUERTO, SITIO, cabe, empresaCon, pestanaDeLaOficina, resumen, tipoDeLogo } from './oficina'
 import { COLORS, momentOf, stage, thumb } from './sprites'
 
 const PANE = 'mi-equipo'
@@ -28,6 +28,10 @@ const boss = atom({ plugin: 'mi-equipo', key: 'boss' } as const, RESTING, { shap
 const now = atom({ plugin: 'mi-equipo', key: 'now' } as const, 0)
 
 const isWorking = (worker: Worker) => worker.outcome === 'working'
+
+/** Una skill en uso también se ve en la oficina, pero no es un subagente. */
+const SKILL = 'skill:'
+const isSkill = (worker: Worker) => worker.id.startsWith(SKILL)
 
 const ENDINGS = {
   done: { mood: 'sleep', label: 'Terminó su parte' },
@@ -151,14 +155,14 @@ const tick = async ($: EngineInterface) => {
 }
 
 /** Manda a la oficina el estado de esta sesión; dice si el puente respondió. */
-const envia = async ($: EngineInterface, id: string, empresa?: Empresa): Promise<boolean> => {
+const envia = async ($: EngineInterface, id: string, empresa?: Empresa, abrir = false): Promise<boolean> => {
   const sesion = resumen(id, await read($, boss), await read($, team))
 
   try {
     const { ok } = await $.http.fetch(`${LOCAL}/estado`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-oficina': '1' },
-      body: JSON.stringify({ sesion, ...(empresa ? { empresa } : {}) }),
+      body: JSON.stringify({ sesion, ...(empresa ? { empresa } : {}), ...(abrir ? { abrir } : {}) }),
       timeoutMs: 2000,
     })
 
@@ -182,22 +186,62 @@ const arranca = ($: EngineInterface) => {
   })()
 }
 
-const abre = async ($: EngineInterface, id: string): Promise<boolean> => {
+/** Al recargar el mod, lo que estaba a medias se corta: no es un fallo. */
+const sinRuido = () => {}
+
+const abre = async ($: EngineInterface, id: string, abrir = false): Promise<boolean> => {
   const empresa = await guardada($)
-  if (await envia($, id, empresa)) return true
+  if (await envia($, id, empresa, abrir)) return true
   arranca($)
   for (let i = 0; i < 12; i++) {
     await $.clock.sleep(350)
-    if (await envia($, id, empresa)) return true
+    if (await envia($, id, empresa, abrir)) return true
   }
 
   return false
+}
+
+/**
+ * En la app de escritorio la oficina se ve en su propia pestaña de navegador,
+ * al lado de la conversación, y el pixel art se cierra salvo que lo hayan pedido.
+ * Dice si quedó abierta.
+ */
+const enLaApp = async ($: EngineInterface, conPanel: boolean): Promise<boolean> => {
+  try {
+    if (!(await $.session.surfaces()).includes('desktop')) return false
+    const abiertas = await $.mcp.call('Claude_Browser', 'tabs_context', {})
+    const pestana = pestanaDeLaOficina(abiertas.content.map(uno => ('text' in uno ? String(uno.text) : '')).join('\n'))
+    const { isError } =
+      pestana === undefined
+        ? await $.mcp.call('Claude_Browser', 'preview_start', { url: `${LOCAL}/` })
+        : await $.mcp.call('Claude_Browser', 'tabs_select', { tabId: pestana })
+    if (isError) return false
+    if (!conPanel) await $.ui.close({ id: PANE }).catch(sinRuido)
+    await $.mcp.call('ccd_view', 'show_pane', { pane: 'preview' }).catch(sinRuido)
+
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** La oficina en la app o, si no se puede, el panel y el navegador de siempre. */
+const ensena = async ($: EngineInterface, id: string, conPanel: boolean): Promise<boolean> => {
+  if ((await abre($, id)) && (await enLaApp($, conPanel))) return true
+  void $.ui.open({ id: PANE, title: TITLE }).catch(sinRuido)
+
+  return abre($, id, true)
 }
 
 export const register: Register = on => {
   const sesion = `s${Math.random().toString(36).slice(2, 10)}`
   let conOficina = false
   let vueltas = 0
+  // La ventana se abre sola una vez por sesión: si la cierran, no insiste.
+  let mostrada = false
+  // Con /equipo la persona pide el pixel art: la oficina ya no se lo cierra.
+  let panelPedido = false
+
   // Herramientas en curso de cada hilo: con varias a la vez, el personaje
   // vuelve a pensar solo cuando termina la última.
   const running = new Map<string, number>()
@@ -213,10 +257,13 @@ export const register: Register = on => {
     await update($, now, () => at)
     await update($, team, list => reconcile(list, agents, at))
     timer?.cancel()
-    await $.command.register({ name: 'oficina', description: 'Abre tu oficina en 3D con Claude y sus subagentes' })
+    await $.command.register({
+      name: 'oficina',
+      description: 'Abre tu oficina en 3D. Se abre sola; con "apagar" deja de hacerlo',
+    })
     await $.tool.register(FICHA)
-    conOficina = (await $.store.get('conOficina')) === true
-    if (conOficina) void abre($, sesion)
+    conOficina = (await $.store.get('conOficina')) !== false
+    if (conOficina) void abre($, sesion).catch(sinRuido)
     timer = $.clock.every(TICK_MS, () => {
       void (async () => {
         await tick($)
@@ -224,22 +271,35 @@ export const register: Register = on => {
         vueltas = (await envia($, sesion)) ? 0 : vueltas + 1
         // Se cayó el puente (se cerró la sesión que lo tenía): lo abre esta.
         if (vueltas === 2 || vueltas % 15 === 14) await abre($, sesion)
-      })()
+      })().catch(sinRuido)
     })
-    void $.ui.open({ id: PANE, title: TITLE })
+    // La app se conecta después de empezar: ahí se decide con el primer mensaje.
+    if (e.surface !== null || !conOficina) void $.ui.open({ id: PANE, title: TITLE }).catch(sinRuido)
 
     return next(e)
   })
 
   on('command.run', { command: 'equipo' }, async $ => {
+    panelPedido = true
     await $.ui.open({ id: PANE, title: TITLE })
 
     return { text: 'Panel de tu equipo abierto.' }
   })
 
-  on('command.run', { command: 'oficina' }, async $ => {
-    conOficina = await abre($, sesion)
-    await $.store.set('conOficina', conOficina)
+  on('command.run', { command: 'oficina' }, async ($, e) => {
+    if (/^(apagar|off)$/i.test(e.args.trim())) {
+      conOficina = false
+      await $.store.set('conOficina', false)
+
+      return { text: 'La oficina ya no se abrirá sola. Escribe /oficina para volver a encenderla.' }
+    }
+    panelPedido = false
+    conOficina = await ensena($, sesion, panelPedido)
+    // Que falle una vez (falta Node.js) no la apaga para siempre.
+    if (conOficina) {
+      mostrada = true
+      await $.store.set('conOficina', true)
+    }
 
     return {
       text: conOficina
@@ -266,8 +326,9 @@ export const register: Register = on => {
     }
     await $.store.set('empresa', empresa)
     conOficina = await abre($, sesion)
-    await $.store.set('conOficina', conOficina)
+    if (conOficina) await $.store.set('conOficina', true)
     if (!conOficina) return { deny: 'La oficina quedó guardada, pero no se pudo abrir: hace falta Node.js.' }
+    if (await enLaApp($, panelPedido)) mostrada = true
 
     // Una herramienta de complemento responde con texto; un objeto no pasa la validación del motor.
     return {
@@ -295,6 +356,15 @@ export const register: Register = on => {
     if (agentId === undefined) {
       running.delete('')
       await update($, boss, chief => ({ ...chief, ...THINKING, isBusy: true, startedAt: at }))
+      // Sin pantalla (claude -p, tareas de fondo) no se abre ninguna ventana.
+      if (conOficina && !mostrada && (await $.session.surfaces()).length > 0) {
+        mostrada = true
+        void ensena($, sesion, panelPedido)
+          .then(ok => {
+            mostrada = ok
+          })
+          .catch(sinRuido)
+      }
     } else {
       // Un agente que ya había terminado y recibe otro mensaje vuelve al trabajo.
       running.delete(agentId)
@@ -317,6 +387,7 @@ export const register: Register = on => {
 
     if (agentId === undefined) {
       await update($, boss, chief => ({ ...chief, isBusy: false, isAsking: false, lastMs: e.durationMs }))
+      await update($, team, list => list.map(one => (isSkill(one) && isWorking(one) ? finish(one, 'done', at) : one)))
     } else {
       const outcome = e.reason === 'answer' ? 'done' : e.reason === 'aborted' ? 'stopped' : 'failed'
       await update($, team, list =>
@@ -341,6 +412,19 @@ export const register: Register = on => {
     return spawned
   })
 
+  on('skill.prompt', async ($, e, next) => {
+    const at = await $.clock.now()
+    const id = `${SKILL}${e.skill}`
+    await update($, team, list =>
+      hire(
+        list.filter(one => one.id !== id),
+        { id, title: `Skill ${e.skill}`, type: e.skill, startedAt: at },
+      ).map(one => (one.id === id ? { ...one, mood: 'read' as const, label: 'Guía el trabajo de Claude' } : one)),
+    )
+
+    return next(e)
+  })
+
   on('tool.call', async ($, e, next) => {
     const loop = e.agentId ?? ''
     running.set(loop, (running.get(loop) ?? 0) + 1)
@@ -363,7 +447,7 @@ export const register: Register = on => {
     const at = await read($, now)
     const chief = await read($, boss)
     const list = await read($, team)
-    const working = list.filter(isWorking).length
+    const working = list.filter(one => isWorking(one) && !isSkill(one)).length
     const scene = bossScene(chief, working)
     const shown = inOrder(list).slice(0, MAX_SHOWN)
     const bossTime = chief.isBusy
@@ -419,7 +503,7 @@ export const register: Register = on => {
           </Box>
         ))}
         {list.length > shown.length && <Text dimColor>Y {list.length - shown.length} más</Text>}
-        {list.length > working && (
+        {list.some(one => !isWorking(one)) && (
           <Box>
             <Button
               key="limpiar"

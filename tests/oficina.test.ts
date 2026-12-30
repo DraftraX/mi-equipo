@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { cabe, empresaCon, resumen, tipoDeLogo } from '../hooks/oficina'
+import { cabe, empresaCon, pestanaDeLaOficina, resumen, tipoDeLogo } from '../hooks/oficina'
 import type { Boss, Worker } from '../types'
 
 const JEFE: Boss = { isBusy: true, isAsking: false, mood: 'think', label: 'Pensando', startedAt: 0, lastMs: null }
@@ -51,4 +51,91 @@ test('crear la oficina la guarda y la manda al puente', async ($, on) => {
   expect(caja.get('conOficina')).toBe(true)
   expect(envios.length > 0 && envios.every(one => one.url === 'http://127.0.0.1:4820/estado')).toBe(true)
   expect(envios.some(one => one.cuerpo.includes('Nube Verde'))).toBe(true)
+})
+
+test('se abre sola una vez por sesión y enseña las skills en uso', async ($, on) => {
+  const cuerpos: { abrir?: boolean; sesion: { agentes: { titulo: string; estado: string }[] } }[] = []
+  let pantallas: ('desktop')[] = []
+  const reloj = mock.clock(on, { now: 0 })
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('tool.register', () => ({ value: { tool: 'mcp__mi-equipo__crear_oficina' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.surfaces', () => ({ value: pantallas }))
+  on('store.get', () => ({ value: undefined }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('skill.prompt', (_, e) => ({ text: e.text }))
+  on('http.fetch', (_, e) => {
+    cuerpos.push(JSON.parse(String(e.init?.body)))
+    return { value: { status: 204, ok: true, headers: {}, text: '' } }
+  })
+  const pedidas = () => cuerpos.filter(uno => uno.abrir).length
+  await $.session.start({ cwd: '/', surface: null, isInteractive: false })
+  await $.turn.start({ turnId: 't0', prompt: 'hola' } as never)
+  await reloj.advance(2000)
+  expect(pedidas()).toBe(0)
+
+  pantallas = ['desktop']
+  await $.turn.start({ turnId: 't1', prompt: 'hola' } as never)
+  await $.skill.prompt({ skill: 'front-design', text: 'x' })
+  await reloj.advance(2000)
+  expect(pedidas()).toBe(1)
+  expect(cuerpos.at(-1)?.sesion.agentes).toMatchObject([{ titulo: 'Skill front-design', estado: 'trabaja' }])
+
+  await $.turn.complete({ turnId: 't1', answer: '', durationMs: 5, reason: 'answer' } as never)
+  await $.turn.start({ turnId: 't2', prompt: 'otra' } as never)
+  await reloj.advance(2000)
+  expect(pedidas()).toBe(1)
+  expect(cuerpos.at(-1)?.sesion.agentes[0]?.estado).toBe('listo')
+})
+
+test('en la app de escritorio sale la oficina y no el pixel art', async ($, on) => {
+  const llamadas: { tool: string; args: Record<string, unknown> }[] = []
+  const paneles: string[] = []
+  let externas = 0
+  let pestanas = '{"browserOpen": false, "tabs": []}'
+  const reloj = mock.clock(on, { now: 0 })
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('command.run', () => ({ text: '' }))
+  on('tool.register', () => ({ value: { tool: 'mcp__mi-equipo__crear_oficina' } }))
+  on('ui.open', (_, e) => {
+    paneles.push(`abre ${e.id}`)
+    return { value: { isPlaced: true } }
+  })
+  on('ui.close', (_, e) => {
+    paneles.push(`cierra ${e.id}`)
+    return { value: undefined }
+  })
+  on('agent.list', () => ({ value: [] }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.set', () => ({ value: { isSet: true, version: 1 } }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('mcp.call', (_, e) => {
+    llamadas.push({ tool: e.tool, args: e.args })
+    return { value: { content: [{ type: 'text', text: e.tool === 'tabs_context' ? pestanas : '{}' }], isError: false } }
+  })
+  on('http.fetch', (_, e) => {
+    if (JSON.parse(String(e.init?.body)).abrir) externas++
+    return { value: { status: 204, ok: true, headers: {}, text: '' } }
+  })
+
+  await $.session.start({ cwd: '/', surface: null, isInteractive: false })
+  await $.turn.start({ turnId: 't1', prompt: 'hola' } as never)
+  await reloj.advance(2000)
+  expect(paneles).toEqual(['cierra mi-equipo'])
+  expect(llamadas.map(una => una.tool)).toEqual(['tabs_context', 'preview_start', 'show_pane'])
+  expect(llamadas[1]?.args).toEqual({ url: 'http://127.0.0.1:4820/' })
+  expect(externas).toBe(0)
+
+  // Con la oficina ya abierta no se crea otra pestaña.
+  pestanas = JSON.stringify({ tabs: [{ tabId: 'x', origin: 'https://otra.pe' }, { tabId: 'seed', origin: 'http://127.0.0.1:4820' }] }, null, 2)
+  llamadas.length = 0
+  await $.command.run({ command: 'oficina', args: '' } as never)
+  expect(llamadas.map(una => una.tool)).toEqual(['tabs_context', 'tabs_select', 'show_pane'])
+  expect(llamadas[1]?.args).toEqual({ tabId: 'seed' })
+  expect(pestanaDeLaOficina('{"tabs": []}')).toBe(undefined)
 })

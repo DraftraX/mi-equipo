@@ -38,7 +38,7 @@ export const activityOf = (tool: string, input: Readonly<Record<string, unknown>
     case 'AskUserQuestion':
       return { mood: 'ask', label: 'Te hizo una pregunta' }
     case 'Skill':
-      return { mood: 'read', label: 'Consulta una guía' }
+      return { mood: 'read', label: typeof input['skill'] === 'string' ? `Usa la skill ${input['skill']}` : 'Usa una skill' }
     default:
       return /browser|chrome|playwright/i.test(tool)
         ? { mood: 'web', label: 'Usa el navegador' }

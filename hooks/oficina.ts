@@ -24,6 +24,10 @@ export const resumen = (id: string, chief: Boss, list: readonly Worker[]) => ({
   })),
 })
 
+/** La pestaña que ya tiene la oficina, según lo que cuenta el navegador de la app. */
+export const pestanaDeLaOficina = (dicho: string): string | undefined =>
+  dicho.match(/"tabId":\s*"([^"]+)",\s*"origin":\s*"http:\/\/127\.0\.0\.1:4820"/)?.[1]
+
 const TIPOS: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', svg: 'image/svg+xml' }
 
 export const tipoDeLogo = (ruta: string): string | undefined => TIPOS[ruta.split('.').pop()?.toLowerCase() ?? '']
